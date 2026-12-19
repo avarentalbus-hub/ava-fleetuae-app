@@ -1,0 +1,1412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>FleetTrip Pro — Daily ODO & Trip Log</title>
+  <meta name="theme-color" content="#0f172a">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="driver.css">
+  <script src="config.js" defer></script>
+  <script src="supabase.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js" defer></script>
+  <style>
+    [hidden] { display: none !important; }
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+      -webkit-tap-highlight-color: transparent;
+    }
+    /* Hide scrollbar for horizontal tab bar on mobile */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    /* Smooth OCR scanning animation */
+    @keyframes scanLine {
+      0% { top: 0%; opacity: 0.9; }
+      50% { top: 92%; opacity: 1; }
+      100% { top: 0%; opacity: 0.9; }
+    }
+    .animate-scan {
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background: linear-gradient(90deg, transparent, #10b981, transparent);
+      box-shadow: 0 0 12px #10b981;
+      animation: scanLine 1.6s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Toast / Message Box (Never use alert() or confirm()) -->
+  <div id="toast-container" role="status" aria-live="polite" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Image Preview Modal -->
+  <div id="image-modal" class="fixed inset-0 z-50 bg-slate-900/90 hidden items-center justify-center p-4" onclick="closeImageModal()">
+    <div class="relative max-w-lg w-full bg-white rounded-2xl overflow-hidden shadow-2xl" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-200">
+        <h3 id="modal-title" class="font-bold text-slate-800 text-sm">Stamped Photo</h3>
+        <button onclick="closeImageModal()" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-semibold text-xs hover:bg-slate-200">Close</button>
+      </div>
+      <div class="bg-black flex items-center justify-center">
+        <img id="modal-img" src="" alt="Preview" class="max-h-[75vh] w-auto object-contain" />
+      </div>
+    </div>
+  </div>
+
+  <!-- Header & Status Bar -->
+  <section id="activation-card" class="m-4 sm:mx-auto sm:mt-16 w-auto sm:w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-sm p-6 space-y-4">
+    <p class="text-xs font-extrabold uppercase tracking-wider text-blue-700">FleetTrip Pro</p>
+    <h1 class="text-2xl font-extrabold">Sign in to FleetTrip</h1>
+    <p class="text-sm text-slate-600">Enter the work email assigned by your fleet admin. We’ll send you a sign-in code.</p>
+    <form onsubmit="sendDriverCode(event)" class="space-y-2">
+      <label for="activation-email" class="block text-xs font-bold">Work email</label>
+      <input required id="activation-email" type="email" autocomplete="email" class="w-full p-2.5 border rounded-lg">
+      <button id="send-code" class="bg-blue-700 text-white rounded-lg px-4 py-2 font-bold">Email me a code</button>
+    </form>
+    <form id="code-form" onsubmit="verifyDriverCode(event)" hidden class="space-y-2">
+      <label for="activation-code" class="block text-xs font-bold">Email code</label>
+      <input required id="activation-code" inputmode="numeric" pattern="[0-9]{6,10}" autocomplete="one-time-code" class="w-full p-2.5 border rounded-lg">
+      <button id="verify-code" class="bg-emerald-700 text-white rounded-lg px-4 py-2 font-bold">Sign in</button>
+    </form>
+    <p id="activation-status" role="status" class="text-sm text-slate-700">Checking driver activation…</p>
+    <p class="text-xs text-slate-500">To install, open your browser menu and select Install app or Add to Home Screen. Then open FleetTrip from your home screen.</p>
+  </section>
+  <div id="driver-app" hidden>
+  <header class="bg-slate-900 text-white sticky top-0 z-40 shadow-md">
+    <div class="max-w-3xl mx-auto px-4 pt-3 pb-2">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-10 h-10 rounded-xl bg-emerald-500 flex items-center justify-center shrink-0 shadow-sm">
+            <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h8m-8 4h8m-4 4v3m-6 0h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v10a2 2 0 002 2z" />
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <h1 class="text-base sm:text-lg font-extrabold leading-tight truncate">FleetTrip Pro</h1>
+            <p class="text-[11px] sm:text-xs text-slate-300 truncate">Driver log</p>
+          </div>
+        </div>
+
+        <!-- Live Online/Offline Badge + Toggle + Pending Queue Badge -->
+        <div class="flex items-center gap-2 shrink-0">
+          <span
+            id="network-toggle-btn"
+            role="status"
+            class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-bold transition shadow-sm border"
+          >
+            <span id="network-dot" class="w-2 h-2 rounded-full"></span>
+            <span id="network-label">Online</span>
+          </span>
+
+        </div>
+      </div>
+
+      <!-- Tab Navigation -->
+      <nav class="driver-nav" aria-label="Driver actions">
+        <button data-tab="daily" onclick="switchTab('daily')" class="tab-btn">Daily log</button>
+        <button data-tab="extra" onclick="switchTab('extra')" class="tab-btn">Extra trips</button>
+        <button data-tab="expenses" onclick="switchTab('expenses')" class="tab-btn">Expenses</button>
+        <button data-tab="sync" onclick="switchTab('sync')" class="tab-btn">Sync <span id="tab-pending-pill" class="hidden driver-count">0</span></button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-3xl w-full mx-auto px-4 py-4 space-y-4">
+
+    <!-- Persistent Driver Profile & Vehicle Header Card -->
+    <section id="driver-profile-card" class="driver-context" aria-label="Current driver and trip date">
+      <div class="driver-identity">
+        <span class="bus-chip">Bus <strong id="active-bus-badge">--</strong></span>
+        <p id="verified-driver"></p>
+      </div>
+      <div class="driver-date">
+        <label for="trip-date-input">Trip date</label>
+        <input id="trip-date-input" type="date" onchange="onTripDateChange(this.value)" />
+      </div>
+      <span id="gps-status-pill" hidden></span>
+    </section>
+
+    <!-- TAB 1: DAILY LOG (3 Mandatory Checkpoints) -->
+    <section id="tab-daily" class="space-y-4">
+      <div class="daily-overview">
+        <div class="overview-line">
+          <div><p class="eyebrow">DRIVER CHECKLIST</p><h2>Daily checkpoints</h2></div>
+          <span id="checkpoint-progress-text" class="progress-count" aria-live="polite">0 of 3 saved</span>
+        </div>
+        <progress id="checkpoint-progress" max="3" value="0" aria-label="Daily checkpoints saved"></progress>
+        <p id="checkpoint-next">Take a photo and enter the odometer reading at each stop.</p>
+      </div>
+
+      <!-- Checkpoints Container (rendered by JS) -->
+      <div id="checkpoints-container" class="space-y-4"></div>
+    </section>
+
+    <!-- TAB 2: EXTRA TRIPS -->
+    <section id="tab-extra" class="hidden space-y-4">
+      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+        <div>
+          <h2 class="text-base font-extrabold text-slate-900">Add an extra trip</h2>
+          <p class="text-xs text-slate-500">Record Camp to Site, Site to Camp, Maintenance, or other trips.</p>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="extra-trip-type" class="block text-xs font-bold text-slate-700 mb-1">Trip Type</label>
+            <select id="extra-trip-type" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="Camp to Site">Camp to Site</option>
+              <option value="Site to Camp">Site to Camp</option>
+              <option value="Maintenance">Maintenance</option>
+              <option value="Fuel Stop">Fuel Stop</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+          <div>
+            <label for="extra-trip-time" class="block text-xs font-bold text-slate-700 mb-1">Trip Time</label>
+            <input id="extra-trip-time" type="time" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+        </div>
+
+        <div>
+          <label for="extra-trip-notes" class="block text-xs font-bold text-slate-700 mb-1">Notes (optional)</label>
+          <textarea id="extra-trip-notes" rows="2" placeholder="Enter route, passengers, or reason..." class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
+        </div>
+
+        <!-- Add odometer photo (optional) Capture -->
+        <div class="flex flex-wrap items-center gap-3">
+          <label class="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold transition shadow-sm">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+            Optional ODO Photo
+            <input type="file" accept="image/*" capture="environment" id="extra-photo-input" class="visually-hidden" onchange="handleExtraPhotoCapture(event)" />
+          </label>
+          <span id="extra-photo-status" class="text-xs font-semibold text-slate-500">No photo attached</span>
+        </div>
+
+        <div id="extra-photo-preview-wrap" class="hidden relative rounded-xl overflow-hidden border border-slate-200 bg-black">
+          <img id="extra-photo-preview" src="" alt="Extra Trip ODO" class="w-full max-h-56 object-contain" />
+          <button onclick="clearExtraPhoto()" class="absolute top-2 right-2 px-2.5 py-1 rounded-lg bg-red-600 text-white text-xs font-bold shadow">Remove</button>
+        </div>
+
+        <button onclick="saveExtraTrip()" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold shadow-sm transition">
+          Save trip
+        </button>
+      </div>
+
+      <!-- Today's Extra Trips List -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+        <h3 class="text-sm font-extrabold text-slate-900 mb-3">Trips for this date</h3>
+        <div id="extra-trips-list" class="space-y-2.5"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: EXPENSES -->
+    <section id="tab-expenses" class="hidden space-y-4">
+      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+        <div>
+          <h2 class="text-base font-extrabold text-slate-900">Add an expense</h2>
+          <p class="text-xs text-slate-500">Capture receipt photo with automatic date/time/location stamp.</p>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="expense-category" class="block text-xs font-bold text-slate-700 mb-1">Category</label>
+            <select id="expense-category" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="Fuel">Fuel</option>
+              <option value="Toll/Salik">Toll/Salik</option>
+              <option value="Parking">Parking</option>
+              <option value="Maintenance">Maintenance</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+          <div>
+            <label for="expense-amount" class="block text-xs font-bold text-slate-700 mb-1">Amount (AED)</label>
+            <input id="expense-amount" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0.00" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+        </div>
+
+        <div>
+          <label for="expense-notes" class="block text-xs font-bold text-slate-700 mb-1">Notes (optional)</label>
+          <input id="expense-notes" type="text" placeholder="Station name, invoice #, etc." class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <label class="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold transition shadow-sm">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+            Add receipt photo (optional)
+            <input type="file" accept="image/*" capture="environment" id="expense-photo-input" class="visually-hidden" onchange="handleExpensePhotoCapture(event)" />
+          </label>
+          <span id="expense-photo-status" class="text-xs font-semibold text-slate-500">No receipt attached</span>
+        </div>
+
+        <div id="expense-photo-preview-wrap" class="hidden relative rounded-xl overflow-hidden border border-slate-200 bg-black">
+          <img id="expense-photo-preview" src="" alt="Expense Receipt" class="w-full max-h-56 object-contain" />
+          <button onclick="clearExpensePhoto()" class="absolute top-2 right-2 px-2.5 py-1 rounded-lg bg-red-600 text-white text-xs font-bold shadow">Remove</button>
+        </div>
+
+        <button onclick="saveExpense()" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold shadow-sm transition">
+          Save Expense
+        </button>
+      </div>
+
+      <!-- Today's Expenses List -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="text-sm font-extrabold text-slate-900">Expenses for this date</h3>
+          <span id="expense-total-badge" class="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-xs font-extrabold">AED 0.00</span>
+        </div>
+        <div id="expenses-list" class="space-y-2.5"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: OFFLINE SYNC QUEUE -->
+    <section id="tab-sync" class="hidden space-y-4">
+      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-base font-extrabold text-slate-900">Sync records</h2>
+            <p class="text-xs text-slate-500">Saved records stay on this device until uploaded. When the app is open, it retries after reconnecting.</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="syncAllQueue()" id="sync-all-btn" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-sm transition flex items-center gap-1.5">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+              Sync now
+            </button>
+          </div>
+        </div>
+
+        <details class="backup-tools"><summary>Backup and storage</summary><div class="flex flex-wrap gap-2 pt-2">
+          <button onclick="exportQueueJSON()" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">Export JSON</button>
+          <button onclick="exportQueueCSV()" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">Export CSV</button>
+          <button onclick="clearSyncedRecords()" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-red-100 text-slate-600 hover:text-red-700 text-xs font-bold ml-auto">Clear synced copies</button>
+        </div></details>
+
+        <div id="sync-status-banner" role="status" class="hidden p-3 rounded-xl text-xs font-semibold"></div>
+      </div>
+
+      <div id="sync-queue-list" class="space-y-2.5"></div>
+    </section>
+
+  </main>
+  <dialog id="storage-dialog" class="storage-dialog" aria-labelledby="storage-title">
+    <form method="dialog">
+      <h2 id="storage-title">Remove local records</h2>
+      <p id="storage-description"></p>
+      <div><button value="cancel" autofocus>Cancel</button><button value="remove" class="danger">Remove</button></div>
+    </form>
+  </dialog>
+
+  <footer class="max-w-3xl w-full mx-auto px-4 pb-6 pt-2 text-center text-[11px] text-slate-400">
+    You can save records offline after signing in.
+  </footer>
+  </div>
+
+  <script>
+    // ===========================
+    // Constants & Default State
+    // ===========================
+    const CHECKPOINTS = [
+      { id: 'parking', stage: 1, title: 'After Reaching Parking', subtitle: 'Capture ODO meter photo upon parking arrival', color: 'blue' },
+      { id: 'return', stage: 2, title: 'Before Return Trip', subtitle: 'Capture ODO meter photo before departing return trip', color: 'amber' },
+      { id: 'camp', stage: 3, title: 'After Reaching Camp', subtitle: 'Capture final ODO meter photo at camp', color: 'emerald' },
+    ];
+
+    let state = {
+      driver: null,
+      driverId: null,
+      profile: { email: '', tripDate: getTodayISO() },
+      queue: [],
+      activeTab: 'daily',
+      openCheckpoint: null,
+      lastCoords: null,
+      draftCheckpoints: {}, // keyed by driver, date, bus and checkpoint; never persisted
+      draftExtraPhoto: null,
+      draftExpensePhoto: null,
+    };
+
+    // ===========================
+    // Utility Helpers
+    // ===========================
+    function getTodayISO() {
+      const now = new Date();
+      const tzOffset = now.getTimezoneOffset() * 60000;
+      return new Date(now - tzOffset).toISOString().slice(0, 10);
+    }
+
+    function getCurrentTimeHHMM() {
+      const now = new Date();
+      return now.toTimeString().slice(0, 5);
+    }
+
+    function generateId(prefix = 'rec') {
+      return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    }
+
+    function getMonthTab(dateStr) {
+      return (dateStr || getTodayISO()).slice(0, 7); // e.g. 2026-12
+    }
+
+    function getActiveBus() {
+      return { bus: state.driver?.bus_number || 'UNASSIGNED', isManual: false };
+    }
+    function isEffectivelyOnline() { return navigator.onLine; }
+    const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const colors = {
+        success: 'bg-emerald-600 text-white',
+        error: 'bg-red-600 text-white',
+        warning: 'bg-amber-500 text-slate-950',
+        info: 'bg-slate-900 text-white',
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl shadow-lg text-xs sm:text-sm font-bold flex items-center justify-between gap-2 transition-all duration-300 ${colors[type] || colors.info}`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateY(-8px)';
+        setTimeout(() => el.remove(), 300);
+      }, 3200);
+    }
+
+    function openImageModal(src, title) {
+      document.getElementById('modal-img').src = src;
+      document.getElementById('modal-title').textContent = title || 'Stamped Photo';
+      const modal = document.getElementById('image-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeImageModal() {
+      const modal = document.getElementById('image-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    // ===========================
+    // Persistence
+    // ===========================
+    function saveState(queue = state.queue) {
+      if (!driverActive) return false;
+      try {
+        localStorage.setItem(queueKey(), JSON.stringify(queue));
+        state.queue = queue;
+        return true;
+      } catch {
+        showToast('Could not save to this device. Keep the app open and free up storage or back up your records.', 'error');
+        return false;
+      }
+    }
+
+    // ===========================
+    // GPS Helper
+    // ===========================
+    function fetchGPS() {
+      return new Promise((resolve) => {
+        const pill = document.getElementById('gps-status-pill');
+        if (!navigator.geolocation) {
+          resolve('GPS Unavailable');
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            const lat = pos.coords.latitude.toFixed(5);
+            const lng = pos.coords.longitude.toFixed(5);
+            const coords = `${lat}, ${lng}`;
+            state.lastCoords = coords;
+            if (pill) {
+              pill.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> GPS Locked`;
+            }
+            resolve(coords);
+          },
+          () => {
+            resolve(state.lastCoords || 'GPS Fallback (Offline/Denied)');
+          },
+          { enableHighAccuracy: true, timeout: 4500, maximumAge: 60000 }
+        );
+      });
+    }
+
+    // ===========================
+    // Canvas Photo Watermark Stamp
+    // ===========================
+    async function stampPhotoFile(file, label) {
+      const coords = await fetchGPS();
+      const now = new Date();
+      const dateStr = state.profile.tripDate || getTodayISO();
+      const timeStr = now.toTimeString().slice(0, 8);
+      const { bus } = getActiveBus();
+      const email = state.profile.email;
+
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const img = new Image();
+          img.onload = () => {
+            const maxDim = 1024;
+            let w = img.width;
+            let h = img.height;
+            if (w > maxDim || h > maxDim) {
+              if (w > h) {
+                h = Math.round((h * maxDim) / w);
+                w = maxDim;
+              } else {
+                w = Math.round((w * maxDim) / h);
+                h = maxDim;
+              }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+
+            // Watermark banner at bottom
+            const pad = Math.max(12, Math.round(w * 0.025));
+            const fontSize = Math.max(13, Math.round(w * 0.024));
+            const lineH = fontSize * 1.35;
+            const bannerH = lineH * 3 + pad * 1.8;
+
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+            ctx.fillRect(0, h - bannerH, w, bannerH);
+
+            ctx.fillStyle = '#10b981';
+            ctx.font = `bold ${fontSize + 1}px Inter, sans-serif`;
+            ctx.fillText(`${label.toUpperCase()}  •  ${dateStr} ${timeStr}`, pad, h - bannerH + pad + fontSize * 0.6);
+
+            ctx.fillStyle = '#f8fafc';
+            ctx.font = `600 ${fontSize}px Inter, sans-serif`;
+            ctx.fillText(`Bus: ${bus}  |  Driver: ${email}`, pad, h - bannerH + pad + lineH + fontSize * 0.6);
+            ctx.fillStyle = '#cbd5e1';
+            ctx.font = `500 ${fontSize - 1}px Inter, sans-serif`;
+            ctx.fillText(`GPS: ${coords}`, pad, h - bannerH + pad + lineH * 2 + fontSize * 0.6);
+
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.75);
+            resolve({ dataUrl, timestamp: `${dateStr} ${timeStr}`, coords });
+          };
+          img.onerror = reject;
+          img.src = e.target.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    // ===========================
+    // Odometer OCR (original photo; stamped copy is only for the log)
+    // ===========================
+    function checkpointDraftKey(checkpointId) {
+      return JSON.stringify([state.profile.email.toLowerCase(), state.profile.tripDate, getActiveBus().bus, checkpointId]);
+    }
+
+    async function loadOdoPhoto(file) {
+      const url = URL.createObjectURL(file);
+      try {
+        const image = new Image();
+        await new Promise((resolve, reject) => {
+          image.onload = resolve;
+          image.onerror = reject;
+          image.src = url;
+        });
+        return image;
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+
+    function makeOdoCanvas(image, mode) {
+      const iw = image.naturalWidth;
+      const ih = image.naturalHeight;
+      const cropY = mode === 'center' ? Math.floor(ih * 0.20) : 0;
+      const cropH = ih - 2 * cropY;
+      const scale = Math.min(1800 / Math.max(iw, cropH), mode === 'original' ? 1 : 2);
+      const canvas = document.createElement('canvas');
+      const w = canvas.width = Math.max(1, Math.round(iw * scale));
+      const h = canvas.height = Math.max(1, Math.round(cropH * scale));
+      const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(image, 0, cropY, iw, cropH, 0, 0, w, h);
+      if (mode === 'original') return canvas;
+
+      const pixels = ctx.getImageData(0, 0, w, h);
+      const gray = new Uint8Array(w * h);
+      const bins = new Uint32Array(256);
+      for (let p = 0, i = 0; p < gray.length; p++, i += 4) {
+        gray[p] = (77 * pixels.data[i] + 150 * pixels.data[i + 1] + 29 * pixels.data[i + 2]) >> 8;
+        bins[gray[p]]++;
+      }
+      const trim = Math.floor(gray.length * 0.015);
+      let low = 0, high = 255;
+      for (let n = bins[low]; low < 255 && n <= trim;) n += bins[++low];
+      for (let n = bins[high]; high > 0 && n <= trim;) n += bins[--high];
+      const gain = Math.min(2.4, 255 / Math.max(1, high - low));
+      const midpoint = (low + high) / 2;
+      for (let y = 0, p = 0; y < h; y++) {
+        for (let x = 0; x < w; x++, p++) {
+          const g = gray[p];
+          const neighbors = x > 0 && x < w - 1 && y > 0 && y < h - 1
+            ? (gray[p - 1] + gray[p + 1] + gray[p - w] + gray[p + w]) / 4 : g;
+          const value = 128 + (g - midpoint) * gain + 1.25 * (g - neighbors);
+          const i = 4 * p;
+          pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = value;
+        }
+      }
+      ctx.putImageData(pixels, 0, 0);
+      return canvas;
+    }
+
+    function odoCandidates(data) {
+      const result = new Map();
+      const lines = (data.blocks || []).flatMap(block =>
+        (block.paragraphs || []).flatMap(paragraph => paragraph.lines || []));
+      const trips = /\b(?:TRIP|AVG|RANGE|SERVICE|FUEL|SPEED|RPM)\b|KM\s*\/\s*H/i;
+      for (const line of lines) {
+        const text = line.text || '';
+        const labeled = /\b(?:ODO(?:METER)?|TOTAL(?:\s+DISTANCE)?)\b/i.test(text);
+        if (trips.test(text)) continue;
+        // Accept whole digit runs (including comma thousands groups), not fragments of dates or decimals.
+        const numbers = [...text.matchAll(/(?:^|[^\w.,:/+-])(\d{1,3}(?:,\d{3})+|\d{1,7})(?=\s*(?:km|mi)\b|$|[^\w.,:/+-])/gi)];
+        if (numbers.length !== 1) continue;
+        const raw = numbers[0][1];
+        const normalized = raw.replace(/,/g, '');
+        if (normalized.length > 7 || (!labeled && normalized.length < 4)) continue;
+        if (/\bmi\b/i.test(text) || /\d\s*mi\b/i.test(text)) continue; // app records kilometers only
+        const word = (line.words || []).find(w => w.text.trim() === raw);
+        const confidence = Number(word?.confidence ?? line.confidence);
+        if (!Number.isFinite(confidence) || confidence < (labeled ? 65 : 75)) continue;
+        const value = normalized.replace(/^0+(?=\d)/, '');
+        const previous = result.get(value);
+        if (!previous || (labeled && !previous.labeled) || (labeled === previous.labeled && confidence > previous.confidence)) {
+          result.set(value, { value, confidence, labeled });
+        }
+      }
+      return result;
+    }
+
+    function chooseOdoSuggestion(passes) {
+      const readings = new Map();
+      for (const pass of passes) {
+        for (const candidate of pass.values()) {
+          const list = readings.get(candidate.value) || [];
+          list.push(candidate);
+          readings.set(candidate.value, list);
+        }
+      }
+      const labeled = [...readings].filter(([, list]) => list.some(x => x.labeled));
+      if (labeled.length > 1) return '';
+      if (labeled.length === 1) {
+        const [value, list] = labeled[0];
+        if (list.length >= 2 || list.some(x => x.labeled && x.confidence >= 90)) return value;
+        return '';
+      }
+      const agreed = [...readings].filter(([, list]) => list.length >= 2);
+      return agreed.length === 1 ? agreed[0][0] : '';
+    }
+
+    function useOdoSuggestion(checkpointId) {
+      const draft = state.draftCheckpoints[checkpointDraftKey(checkpointId)];
+      if (!draft?.ocrSuggestion) return;
+      draft.odo = draft.ocrSuggestion;
+      draft.odoFromSuggestion = true;
+      delete draft.ocrSuggestion;
+      renderCheckpoints();
+      document.querySelector(`[data-odo-checkpoint="${checkpointId}"]`)?.focus({ preventScroll: true });
+    }
+
+    async function runOdoOCR(checkpointId) {
+      const key = checkpointDraftKey(checkpointId);
+      const draft = state.draftCheckpoints[key];
+      if (!draft?.ocrFile || draft.ocrStatus === 'scanning') return;
+      if (!window.Tesseract?.createWorker || !isEffectivelyOnline()) {
+        draft.ocrStatus = 'unavailable';
+        delete draft.ocrSuggestion;
+        renderCheckpoints();
+        return;
+      }
+      draft.ocrStatus = 'scanning';
+      delete draft.ocrSuggestion;
+      renderCheckpoints();
+      let worker, timer, finished = false;
+      const stillCurrent = () => state.draftCheckpoints[key] === draft;
+      const stopWorker = handle => { void handle.terminate().catch(() => {}); };
+      const timedOut = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Odometer OCR timed out')), 35000);
+      });
+      try {
+        const suggestion = await Promise.race([timedOut, (async () => {
+          const image = await loadOdoPhoto(draft.ocrFile);
+          if (finished || !stillCurrent()) return '';
+          const handle = await window.Tesseract.createWorker('eng', 1, { errorHandler: () => {} });
+          if (finished || !stillCurrent()) {
+            stopWorker(handle);
+            return '';
+          }
+          worker = handle;
+          const passes = [];
+          for (const mode of ['original', 'enhanced', 'center']) {
+            if (finished || !stillCurrent()) return '';
+            await worker.setParameters({ tessedit_pageseg_mode: mode === 'center' ? '7' : '11' });
+            if (finished || !stillCurrent()) return '';
+            const canvas = makeOdoCanvas(image, mode);
+            try {
+              const { data } = await worker.recognize(canvas, {}, { blocks: true, hocr: false, tsv: false });
+              passes.push(odoCandidates(data));
+            } finally {
+              canvas.width = canvas.height = 0;
+            }
+            const candidate = chooseOdoSuggestion(passes);
+            if (passes.length >= 2 && candidate) return candidate;
+          }
+          return '';
+        })()]);
+        if (!stillCurrent()) return;
+        draft.ocrStatus = suggestion ? 'done' : 'unreadable';
+        if (suggestion) draft.ocrSuggestion = suggestion;
+      } catch (err) {
+        if (!stillCurrent()) return;
+        console.warn('Odometer OCR could not complete:', err);
+        draft.ocrStatus = 'unavailable';
+      } finally {
+        finished = true;
+        clearTimeout(timer);
+        if (worker) stopWorker(worker);
+        if (stillCurrent() && checkpointDraftKey(checkpointId) === key) renderCheckpoints();
+      }
+    }
+
+    // ===========================
+    // UI Rendering
+    // ===========================
+    function renderNetworkStatus() {
+      const online = isEffectivelyOnline();
+      const btn = document.getElementById('network-toggle-btn');
+      const dot = document.getElementById('network-dot');
+      const label = document.getElementById('network-label');
+
+      if (online) {
+        btn.className = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-bold transition shadow-sm border bg-emerald-500/20 border-emerald-400 text-emerald-200';
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+        label.textContent = 'Online';
+      } else {
+        btn.className = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-bold transition shadow-sm border bg-amber-500/20 border-amber-400 text-amber-200';
+        dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
+        label.textContent = 'Offline';
+      }
+
+      const pendingCount = state.queue.filter(r => r.status !== 'synced').length;
+      const syncButton = document.querySelector('[data-tab=sync]');
+      syncButton.setAttribute('aria-label', pendingCount ? `Sync, ${pendingCount} waiting` : 'Sync');
+      const pill = document.getElementById('tab-pending-pill');
+      if (pendingCount > 0) {
+        pill.textContent = pendingCount;
+        pill.classList.remove('hidden');
+      } else {
+        pill.classList.add('hidden');
+      }
+    }
+
+    function renderTabs() {
+      const tabs = ['daily', 'extra', 'expenses', 'sync'];
+      tabs.forEach(t => {
+        const sec = document.getElementById(`tab-${t}`);
+        if (sec) sec.classList.toggle('hidden', state.activeTab !== t);
+      });
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        const isActive = btn.dataset.tab === state.activeTab;
+        if (isActive) btn.setAttribute('aria-current', 'page');
+        else btn.removeAttribute('aria-current');
+      });
+    }
+
+    function renderProfile() {
+      document.getElementById('verified-driver').textContent = state.driver.display_name;
+      document.getElementById('trip-date-input').value = state.profile.tripDate;
+      document.getElementById('active-bus-badge').textContent = getActiveBus().bus;
+    }
+
+    function renderCheckpoints() {
+      const container = document.getElementById('checkpoints-container');
+      const active = document.activeElement;
+      const focusId = container.contains(active) ? active.id : '';
+      const savedByStep = new Map(CHECKPOINTS.map(cp => [cp.id, state.queue.find(
+        r => r.type === 'checkpoint' && r.checkpointId === cp.id &&
+          r.tripDate === state.profile.tripDate && r.driverEmail.toLowerCase() === state.profile.email.toLowerCase()
+      )]));
+      const completedCount = [...savedByStep.values()].filter(Boolean).length;
+      const next = CHECKPOINTS.find(cp => !savedByStep.get(cp.id));
+      const openStep = state.openCheckpoint ?? next?.id;
+
+      container.innerHTML = CHECKPOINTS.map(cp => {
+        const savedRecord = savedByStep.get(cp.id);
+        const isOpen = cp.id === openStep;
+        const draft = state.draftCheckpoints[checkpointDraftKey(cp.id)] || {};
+        const statusBadge = savedRecord
+          ? (savedRecord.status === 'synced'
+              ? '<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">Synced</span>'
+              : '<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800">Saved on device</span>')
+          : '<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600">Not saved</span>';
+
+        const previewSrc = draft.photoDataUrl || (savedRecord ? savedRecord.photoDataUrl : '');
+        const odoVal = draft.odo !== undefined ? draft.odo : (savedRecord ? savedRecord.odo : '');
+        const timestampText = draft.capturedAt || (savedRecord ? savedRecord.timestamp : '');
+
+        return `
+          <article class="checkpoint-card ${isOpen ? 'checkpoint-open' : ''}">
+            <h3><button type="button" id="step-${cp.id}" class="checkpoint-heading" aria-controls="editor-${cp.id}" aria-expanded="${isOpen}" onclick="toggleCheckpoint('${cp.id}')">
+              <span class="step-number ${savedRecord ? 'step-saved' : ''}">${savedRecord ? '✓' : cp.stage}</span>
+              <span class="step-name">${cp.title}${savedRecord ? `<small>${escapeHtml(savedRecord.odo)} km</small>` : ''}</span>
+              ${statusBadge}<span class="step-chevron" aria-hidden="true">${isOpen ? '−' : '+'}</span>
+            </button></h3>
+            ${isOpen ? `
+            <div id="editor-${cp.id}" class="checkpoint-editor space-y-3">
+              <p class="step-hint">${cp.subtitle.replace('ODO meter', 'an odometer')}</p>
+            <!-- Photo Capture & Auto-OCR Controls -->
+            <div class="flex flex-wrap gap-2">
+              <label class="photo-picker cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-sm transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+                </svg>
+                ${previewSrc ? 'Retake photo' : 'Take odometer photo'}
+                <input type="file" accept="image/*" capture="environment" id="photo-${cp.id}" class="visually-hidden" onchange="handleCheckpointPhoto(event, '${cp.id}', '${cp.title}')" />
+              </label>
+
+              ${draft.ocrFile ? `
+                <button type="button" onclick="runOdoOCR('${cp.id}')" ${draft.ocrStatus === 'scanning' ? 'disabled' : ''} class="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold transition disabled:opacity-50">
+                  <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                  ${draft.ocrStatus === 'scanning' ? 'Reading photo…' : 'Read photo'}
+                </button>
+              ` : ''}
+            </div>
+
+            <!-- Stamped Photo Thumbnail -->
+            ${previewSrc ? `
+              <div class="relative rounded-xl overflow-hidden border border-slate-200 bg-black cursor-pointer" onclick="openImageModal('${previewSrc}', '${cp.title}')">
+                <img src="${previewSrc}" alt="${cp.title}" class="w-full max-h-52 object-cover" />
+                ${draft.ocrStatus === 'scanning' ? `
+                  <div class="absolute inset-0 bg-slate-900/50 flex items-center justify-center">
+                    <div class="animate-scan"></div>
+                    <span class="px-3 py-1.5 rounded-lg bg-slate-900/90 text-emerald-400 text-xs font-extrabold">Reading Odometer...</span>
+                  </div>
+                ` : ''}
+                ${timestampText ? `<span class="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-slate-900/80 text-white text-[10px] font-bold">${timestampText}</span>` : ''}
+              </div>
+            ` : ''}
+
+            ${draft.ocrSuggestion ? `
+              <div class="flex flex-wrap items-center gap-2 rounded-xl bg-blue-50 p-3 text-xs text-blue-900">
+                <p role="status">Possible reading: <strong>${draft.ocrSuggestion} km</strong>. Compare it with the meter before using it.</p>
+                <button type="button" onclick="useOdoSuggestion('${cp.id}')" class="rounded-lg bg-blue-700 px-2.5 py-1.5 font-bold text-white">Use ${draft.ocrSuggestion} km</button>
+              </div>
+            ` : draft.ocrStatus === 'unreadable' || draft.ocrStatus === 'unavailable' ? `
+              <p role="status" class="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">${draft.ocrStatus === 'unreadable'
+                ? 'Could not read the odometer reliably. Retake the photo closer with the digits centered, or enter the reading manually.'
+                : 'Auto-read is unavailable. Retry when online or enter the reading manually.'}</p>
+            ` : ''}
+
+            <!-- Editable ODO Reading + Save Button -->
+            <div class="flex flex-col sm:flex-row gap-2 pt-1">
+              <div class="flex-1">
+                <label for="odo-${cp.id}" class="block text-sm font-bold text-slate-600 mb-1">Odometer reading (km)</label>
+                <input
+                  type="number"
+                  inputmode="numeric"
+                  id="odo-${cp.id}"
+                  min="0" step="1"
+                  data-odo-checkpoint="${cp.id}"
+                  placeholder="Enter kilometers"
+                  value="${escapeHtml(odoVal)}"
+                  oninput="updateDraftOdo('${cp.id}', this.value)"
+                  class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <button
+                onclick="saveCheckpoint('${cp.id}', '${cp.title}')"
+                class="sm:self-end px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-extrabold shadow-sm transition"
+              >
+                ${savedRecord ? 'Save changes' : 'Save checkpoint'}
+              </button>
+            </div>
+            </div>` : `<div id="editor-${cp.id}" hidden></div>`}
+          </article>
+        `;
+      }).join('');
+
+      document.getElementById('checkpoint-progress-text').textContent = `${completedCount} of ${CHECKPOINTS.length} saved`;
+      document.getElementById('checkpoint-progress').value = completedCount;
+      document.getElementById('checkpoint-next').textContent = next ? `Up next: ${next.title}` : 'All checkpoints saved for this date.';
+      if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true });
+    }
+
+    function toggleCheckpoint(id) {
+      const expanded = document.getElementById(`step-${id}`).getAttribute('aria-expanded') === 'true';
+      state.openCheckpoint = expanded ? '' : id;
+      renderCheckpoints();
+      document.getElementById(`step-${id}`).focus({ preventScroll: true });
+    }
+
+    function renderExtraTrips() {
+      const list = document.getElementById('extra-trips-list');
+      const items = state.queue.filter(
+        r => r.type === 'extra_trip' &&
+             r.tripDate === state.profile.tripDate &&
+             r.driverEmail.toLowerCase() === state.profile.email.toLowerCase()
+      );
+      if (!items.length) {
+        list.innerHTML = `<p class="text-xs text-slate-400 text-center py-4">No additional trips logged for ${escapeHtml(state.profile.tripDate)}.</p>`;
+        return;
+      }
+      list.innerHTML = items.map(item => `
+        <div class="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-start justify-between gap-3">
+          <div class="space-y-0.5 min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="font-extrabold text-sm text-slate-900">${escapeHtml(item.tripType)}</span>
+              <span class="text-xs font-semibold text-slate-500">${escapeHtml(item.tripTime)}</span>
+              ${item.status === 'synced'
+                ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">Synced</span>'
+                : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">Pending Sync</span>'}
+            </div>
+            ${item.notes ? `<p class="text-xs text-slate-600">${escapeHtml(item.notes)}</p>` : ''}
+          </div>
+          ${item.photoDataUrl ? `<img src="${item.photoDataUrl}" onclick="openImageModal('${item.photoDataUrl}', 'Trip Photo')" class="w-12 h-12 rounded-lg object-cover border border-slate-300 cursor-pointer shrink-0" />` : ''}
+        </div>
+      `).join('');
+    }
+
+    function renderExpenses() {
+      const list = document.getElementById('expenses-list');
+      const items = state.queue.filter(
+        r => r.type === 'expense' &&
+             r.tripDate === state.profile.tripDate &&
+             r.driverEmail.toLowerCase() === state.profile.email.toLowerCase()
+      );
+      const total = items.reduce((sum, i) => sum + Number(i.amount || 0), 0);
+      document.getElementById('expense-total-badge').textContent = `AED ${total.toFixed(2)}`;
+
+      if (!items.length) {
+        list.innerHTML = `<p class="text-xs text-slate-400 text-center py-4">No expenses logged for ${escapeHtml(state.profile.tripDate)}.</p>`;
+        return;
+      }
+      list.innerHTML = items.map(item => `
+        <div class="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-start justify-between gap-3">
+          <div class="space-y-0.5 min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="font-extrabold text-sm text-slate-900">${escapeHtml(item.category)}</span>
+              <span class="font-extrabold text-sm text-emerald-700">AED ${Number(item.amount).toFixed(2)}</span>
+              ${item.status === 'synced'
+                ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">Synced</span>'
+                : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">Pending Sync</span>'}
+            </div>
+            ${item.notes ? `<p class="text-xs text-slate-600">${escapeHtml(item.notes)}</p>` : ''}
+          </div>
+          ${item.photoDataUrl ? `<img src="${item.photoDataUrl}" onclick="openImageModal('${item.photoDataUrl}', 'Receipt')" class="w-12 h-12 rounded-lg object-cover border border-slate-300 cursor-pointer shrink-0" />` : ''}
+        </div>
+      `).join('');
+    }
+
+    function renderSyncQueue() {
+      const list = document.getElementById('sync-queue-list');
+      if (!state.queue.length) {
+        list.innerHTML = `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-400 font-semibold">Queue is empty. All caught up!</div>`;
+        return;
+      }
+      list.innerHTML = [...state.queue].reverse().map(item => {
+        const title = item.type === 'checkpoint'
+          ? `Checkpoint: ${item.checkpointTitle}`
+          : item.type === 'extra_trip'
+            ? `Extra Trip: ${escapeHtml(item.tripType)}`
+            : `Expense: ${escapeHtml(item.category)} (AED ${Number(item.amount).toFixed(2)})`;
+        const badge = item.status === 'synced'
+          ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">Synced</span>'
+          : item.status === 'error'
+            ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800">Retry Needed</span>'
+            : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">Pending</span>';
+
+        return `
+          <div class="bg-white rounded-xl border border-slate-200 p-3 shadow-sm flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-extrabold text-xs sm:text-sm text-slate-900 truncate">${escapeHtml(title)}</span>
+                ${badge}
+              </div>
+              <p class="text-[11px] text-slate-500 mt-0.5 truncate">${escapeHtml(item.tripDate)} &bull; ${escapeHtml(item.driverEmail)} &bull; Bus ${escapeHtml(item.busNumber)} &bull; Tab: ${escapeHtml(getMonthTab(item.tripDate))}</p>
+            </div>
+            <button onclick="deleteQueueItem('${item.id}')" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-red-100 text-slate-500 hover:text-red-700 text-[11px] font-bold shrink-0">Delete</button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderAll() {
+      renderNetworkStatus();
+      renderTabs();
+      renderProfile();
+      renderCheckpoints();
+      renderExtraTrips();
+      renderExpenses();
+      renderSyncQueue();
+    }
+
+    // ===========================
+    // Event Handlers
+    // ===========================
+    function switchTab(tab) {
+      state.activeTab = tab;
+      renderTabs();
+      window.scrollTo(0, 0);
+    }
+
+    function onTripDateChange(val) {
+      state.profile.tripDate = val || getTodayISO();
+      state.openCheckpoint = null;
+      renderAll();
+    }
+
+    const pendingCheckpointPhotos = new Map();
+
+    async function handleCheckpointPhoto(event, checkpointId, title) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      event.target.value = '';
+      const key = checkpointDraftKey(checkpointId);
+      const request = Symbol();
+      pendingCheckpointPhotos.set(key, request);
+      try {
+        showToast('Stamping photo with Date, Time & GPS...', 'info');
+        const stamped = await stampPhotoFile(file, title);
+        if (pendingCheckpointPhotos.get(key) !== request || checkpointDraftKey(checkpointId) !== key) return;
+        const previous = state.draftCheckpoints[key];
+        state.draftCheckpoints[key] = {
+          photoDataUrl: stamped.dataUrl,
+          ocrFile: file,
+          odo: previous?.odoFromSuggestion ? '' : (previous?.odo ?? ''),
+          capturedAt: stamped.timestamp,
+          coords: stamped.coords,
+          ocrStatus: 'idle',
+        };
+        renderCheckpoints();
+        runOdoOCR(checkpointId);
+      } catch (err) {
+        if (pendingCheckpointPhotos.get(key) !== request || checkpointDraftKey(checkpointId) !== key) return;
+        console.error(err);
+        showToast('Could not process photo.', 'error');
+      } finally {
+        if (pendingCheckpointPhotos.get(key) === request) pendingCheckpointPhotos.delete(key);
+      }
+    }
+
+    function updateDraftOdo(checkpointId, val) {
+      const key = checkpointDraftKey(checkpointId);
+      const draft = (state.draftCheckpoints[key] ||= {});
+      draft.odo = val;
+      draft.odoFromSuggestion = false;
+    }
+
+    function saveCheckpoint(checkpointId, title) {
+      if (!driverActive) return;
+      const key = checkpointDraftKey(checkpointId);
+      if (pendingCheckpointPhotos.has(key)) {
+        showToast('Please wait for the new photo to finish processing.', 'warning');
+        return;
+      }
+      const draft = state.draftCheckpoints[key] || {};
+      const existingIdx = state.queue.findIndex(
+        r => r.type === 'checkpoint' &&
+             r.checkpointId === checkpointId &&
+             r.tripDate === state.profile.tripDate &&
+             r.driverEmail.toLowerCase() === state.profile.email.toLowerCase()
+      );
+      const existing = existingIdx >= 0 ? state.queue[existingIdx] : null;
+      const photoDataUrl = draft.photoDataUrl || (existing ? existing.photoDataUrl : '');
+      const odo = draft.odo !== undefined ? draft.odo : (existing ? existing.odo : '');
+
+      if (!photoDataUrl) {
+        showToast('Take an odometer photo first.', 'warning');
+        document.getElementById(`photo-${checkpointId}`)?.focus();
+        return;
+      }
+      if (!/^\d{1,9}$/.test(String(odo))) {
+        showToast('Enter the odometer reading as a whole number.', 'warning');
+        document.getElementById(`odo-${checkpointId}`)?.focus();
+        return;
+      }
+
+      const { bus, isManual } = getActiveBus();
+      const record = {
+        id: existing ? existing.id : generateId('cp'),
+        type: 'checkpoint',
+        checkpointId,
+        checkpointTitle: title,
+        tripDate: state.profile.tripDate,
+        monthTab: getMonthTab(state.profile.tripDate),
+        driverEmail: state.profile.email,
+        busNumber: bus,
+        isManualBus: isManual,
+        odo: String(odo),
+        photoDataUrl,
+        timestamp: draft.capturedAt || (existing ? existing.timestamp : new Date().toISOString()),
+        coords: draft.coords || (existing ? existing.coords : state.lastCoords || 'N/A'),
+        status: 'pending',
+      };
+
+      const nextQueue = [...state.queue];
+      if (existingIdx >= 0) nextQueue[existingIdx] = record;
+      else nextQueue.push(record);
+      if (!saveState(nextQueue)) return;
+      delete state.draftCheckpoints[key];
+      state.openCheckpoint = null;
+      renderAll();
+      document.querySelector('.checkpoint-heading[aria-expanded="true"]')?.focus({ preventScroll: true });
+      showToast('Checkpoint saved on this device.', 'success');
+    }
+
+    async function handleExtraPhotoCapture(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      const tripType = document.getElementById('extra-trip-type').value;
+      const stamped = await stampPhotoFile(file, `Extra: ${tripType}`);
+      state.draftExtraPhoto = stamped;
+      document.getElementById('extra-photo-preview').src = stamped.dataUrl;
+      document.getElementById('extra-photo-preview-wrap').classList.remove('hidden');
+      document.getElementById('extra-photo-status').textContent = `Stamped at ${stamped.timestamp}`;
+    }
+
+    function clearExtraPhoto() {
+      state.draftExtraPhoto = null;
+      document.getElementById('extra-photo-input').value = '';
+      document.getElementById('extra-photo-preview-wrap').classList.add('hidden');
+      document.getElementById('extra-photo-status').textContent = 'No photo attached';
+    }
+
+    function saveExtraTrip() {
+      if (!driverActive) return;
+      const tripType = document.getElementById('extra-trip-type').value;
+      const tripTime = document.getElementById('extra-trip-time').value || getCurrentTimeHHMM();
+      const notes = document.getElementById('extra-trip-notes').value.trim();
+      const { bus, isManual } = getActiveBus();
+
+      if (!saveState([...state.queue, {
+        id: generateId('extra'),
+        type: 'extra_trip',
+        tripType,
+        tripTime,
+        notes,
+        tripDate: state.profile.tripDate,
+        monthTab: getMonthTab(state.profile.tripDate),
+        driverEmail: state.profile.email,
+        busNumber: bus,
+        isManualBus: isManual,
+        photoDataUrl: state.draftExtraPhoto ? state.draftExtraPhoto.dataUrl : '',
+        timestamp: state.draftExtraPhoto ? state.draftExtraPhoto.timestamp : `${state.profile.tripDate} ${tripTime}`,
+        coords: state.draftExtraPhoto ? state.draftExtraPhoto.coords : (state.lastCoords || 'N/A'),
+        status: 'pending',
+      }])) return;
+
+      document.getElementById('extra-trip-notes').value = '';
+      clearExtraPhoto();
+      document.getElementById('extra-trip-time').value = getCurrentTimeHHMM();
+      renderAll();
+      showToast('Additional trip saved.', 'success');
+    }
+
+    async function handleExpensePhotoCapture(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      const cat = document.getElementById('expense-category').value;
+      const stamped = await stampPhotoFile(file, `Receipt: ${cat}`);
+      state.draftExpensePhoto = stamped;
+      document.getElementById('expense-photo-preview').src = stamped.dataUrl;
+      document.getElementById('expense-photo-preview-wrap').classList.remove('hidden');
+      document.getElementById('expense-photo-status').textContent = `Stamped at ${stamped.timestamp}`;
+    }
+
+    function clearExpensePhoto() {
+      state.draftExpensePhoto = null;
+      document.getElementById('expense-photo-input').value = '';
+      document.getElementById('expense-photo-preview-wrap').classList.add('hidden');
+      document.getElementById('expense-photo-status').textContent = 'No receipt attached';
+    }
+
+    function saveExpense() {
+      if (!driverActive) return;
+      const category = document.getElementById('expense-category').value;
+      const amount = parseFloat(document.getElementById('expense-amount').value);
+      const notes = document.getElementById('expense-notes').value.trim();
+
+      if (isNaN(amount) || amount <= 0) {
+        showToast('Please enter a valid AED amount.', 'warning');
+        return;
+      }
+
+      const { bus, isManual } = getActiveBus();
+      if (!saveState([...state.queue, {
+        id: generateId('exp'),
+        type: 'expense',
+        category,
+        amount: amount.toFixed(2),
+        notes,
+        tripDate: state.profile.tripDate,
+        monthTab: getMonthTab(state.profile.tripDate),
+        driverEmail: state.profile.email,
+        busNumber: bus,
+        isManualBus: isManual,
+        photoDataUrl: state.draftExpensePhoto ? state.draftExpensePhoto.dataUrl : '',
+        timestamp: state.draftExpensePhoto ? state.draftExpensePhoto.timestamp : `${state.profile.tripDate} ${getCurrentTimeHHMM()}`,
+        coords: state.draftExpensePhoto ? state.draftExpensePhoto.coords : (state.lastCoords || 'N/A'),
+        status: 'pending',
+      }])) return;
+
+      document.getElementById('expense-amount').value = '';
+      document.getElementById('expense-notes').value = '';
+      clearExpensePhoto();
+      renderAll();
+      showToast('Expense saved.', 'success');
+    }
+
+    // ===========================
+    // Sync Queue Logic
+    // ===========================
+    let deviceKey, sessionKey, storagePrefix;
+    let fleetClient = null, driverActive = false, syncBusy = false, otpEmail = '';
+    const authStatus = text => { document.getElementById('activation-status').textContent = text; };
+    const queueKey = () => `${storagePrefix}_queue_${state.driverId}`;
+    function readBinding() {
+      try { return JSON.parse(localStorage.getItem(deviceKey) || 'null'); } catch { return null; }
+    }
+    function trustedBinding(saved, user) {
+      return !!saved && !!user && saved.user_id === user.id && typeof saved.email === 'string' && saved.email === user.email?.toLowerCase();
+    }
+    function closeDriverApp(message) {
+      driverActive = false;
+      document.getElementById('driver-app').hidden = true;
+      document.getElementById('activation-card').hidden = false;
+      authStatus(message);
+    }
+    async function activateDriver(session) {
+      const user = session?.user;
+      if (!user?.id || !user.email) { closeDriverApp('Enter the email assigned by your fleet admin.'); return; }
+      const saved = readBinding();
+      if (saved && !trustedBinding(saved, user)) {
+        closeDriverApp('This installation is already linked to another driver. Contact your fleet admin.');
+        return;
+      }
+      let profile;
+      if (navigator.onLine) {
+        const { data, error } = await fleetClient.from('fleet_driver_profiles')
+          .select('user_id,email,display_name,bus_number').eq('user_id', user.id).maybeSingle();
+        if (error) { closeDriverApp('Could not verify your assignment. Reopen the app or contact your fleet admin.'); return; }
+        if (!data) { closeDriverApp('No active fleet assignment for this account. Contact your fleet admin.'); return; }
+        if (!trustedBinding(data, user)) { closeDriverApp('Could not verify your driver email.'); return; }
+        localStorage.setItem(deviceKey, JSON.stringify(data));
+        profile = data;
+      } else if (trustedBinding(saved, user)) {
+        profile = saved;
+      } else {
+        closeDriverApp('First activation requires an internet connection.');
+        return;
+      }
+      if (state.driverId !== user.id) {
+        state.driverId = user.id;
+        state.profile = { email: profile.email, tripDate: getTodayISO() };
+        try { state.queue = JSON.parse(localStorage.getItem(queueKey()) || '[]'); }
+        catch { state.queue = []; }
+      }
+      state.driver = profile;
+      document.getElementById('driver-app').hidden = false;
+      document.getElementById('activation-card').hidden = true;
+      driverActive = true;
+      renderAll();
+      fetchGPS();
+    }
+    async function bootstrapDriverApp() {
+      try {
+        const config = window.FLEET_CONFIG || {};
+        const url = config.supabaseUrl?.trim();
+        const key = config.supabasePublishableKey?.trim();
+        if (!/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/i.test(url || '') || !key?.startsWith('sb_publishable_') || !window.supabase) {
+          closeDriverApp('FleetTrip is not configured. Contact your fleet admin.'); return;
+        }
+        storagePrefix = `fleettrip_production_v1_${new URL(url).hostname}`;
+        deviceKey = `${storagePrefix}_binding`;
+        sessionKey = `${storagePrefix}_session`;
+        fleetClient = window.supabase.createClient(url, key, {
+          auth: { storageKey: sessionKey, detectSessionInUrl: false }
+        });
+        const saved = readBinding();
+        if (saved?.email) {
+          const email = document.getElementById('activation-email');
+          email.value = saved.email;
+          email.readOnly = true;
+        }
+        const { data } = await fleetClient.auth.getSession();
+        let session = data?.session;
+        if (!session && !navigator.onLine && saved) {
+          // Allow the previously linked local queue to work when offline, even if refresh cannot reach the server.
+          const stored = JSON.parse(localStorage.getItem(sessionKey) || 'null');
+          if (trustedBinding(saved, stored?.user)) session = stored;
+        }
+        await activateDriver(session);
+      } catch (err) {
+        console.error(err);
+        closeDriverApp('Could not open FleetTrip. Check your connection or contact your fleet admin.');
+      }
+    }
+    async function sendDriverCode(event) {
+      event.preventDefault();
+      if (!fleetClient || !navigator.onLine) { authStatus('An internet connection and fleet setup are required.'); return; }
+      const button = document.getElementById('send-code');
+      const saved = readBinding();
+      const email = saved?.email || document.getElementById('activation-email').value.trim().toLowerCase();
+      button.disabled = true;
+      try {
+        const { error } = await fleetClient.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
+        if (error && error.status === 429) { authStatus('Wait a minute before requesting another code.'); return; }
+        otpEmail = email;
+        document.getElementById('activation-code').value = '';
+        document.getElementById('code-form').hidden = false;
+        document.getElementById('activation-code').focus();
+        authStatus('If this email is registered, you’ll receive a sign-in code.');
+      } catch { authStatus('Could not send a code. Check your connection and try again.'); }
+      finally { button.disabled = false; }
+    }
+    async function verifyDriverCode(event) {
+      event.preventDefault();
+      if (!fleetClient) return;
+      const button = document.getElementById('verify-code');
+      const saved = readBinding();
+      const email = saved?.email || document.getElementById('activation-email').value.trim().toLowerCase();
+      const token = document.getElementById('activation-code').value.trim();
+      if (!otpEmail || email !== otpEmail) { authStatus('Request a new code for this email address first.'); return; }
+      button.disabled = true;
+      try {
+        const { data, error } = await fleetClient.auth.verifyOtp({ email, token, type: 'email' });
+        if (error || !data.session) { authStatus('This code is invalid or expired. Try again or request a new code.'); return; }
+        document.getElementById('activation-code').value = '';
+        await activateDriver(data.session);
+      } catch { authStatus('Could not complete activation. Check your connection and try again.'); }
+      finally { button.disabled = false; }
+    }
+    async function syncAllQueue(quiet = false) {
+      if (!driverActive || !fleetClient || syncBusy) return;
+      if (!isEffectivelyOnline()) { if (!quiet) showToast('Connect to the internet to sync.', 'warning'); return; }
+      const pending = state.queue.filter(r => r.status !== 'synced');
+      if (!pending.length) { if (!quiet) showToast('All records are already synced.', 'info'); return; }
+      syncBusy = true;
+      const banner = document.getElementById('sync-status-banner');
+      banner.className = 'p-3 rounded-xl text-xs font-semibold bg-blue-50 text-blue-800';
+      banner.textContent = `Syncing ${pending.length} record(s)…`;
+      let success = 0;
+      try {
+        for (const rec of pending) {
+          if (!state.queue.includes(rec)) continue;
+          try {
+            const { data, error } = await fleetClient.rpc('fleet_sync_record', { record: rec });
+            if (error || data !== true) throw error || new Error('Upload not confirmed');
+            rec.status = 'synced';
+            rec.syncedAt = new Date().toISOString();
+            success++;
+          } catch (err) {
+            rec.status = 'error';
+            console.warn('Fleet sync failed:', err?.code || err?.name || 'unknown');
+          }
+        }
+        saveState();
+        renderAll();
+        banner.textContent = success === pending.length ? `Synced ${success} record(s) to FleetTrip.`
+          : `Synced ${success} of ${pending.length}. Unconfirmed records remain in the queue.`;
+      } finally { syncBusy = false; }
+    }
+
+    function confirmRemoval(description, getQueue) {
+      const dialog = document.getElementById('storage-dialog');
+      document.getElementById('storage-description').textContent = description;
+      dialog.returnValue = 'cancel';
+      dialog.addEventListener('close', () => {
+        if (dialog.returnValue === 'remove' && !syncBusy && saveState(getQueue())) renderAll();
+      }, { once: true });
+      dialog.showModal();
+    }
+
+    function deleteQueueItem(id) {
+      if (syncBusy) return;
+      confirmRemoval('Remove this record from this device? A record that has not been synced may be lost.',
+        () => state.queue.filter(r => r.id !== id));
+    }
+
+    function clearSyncedRecords() {
+      if (syncBusy) return;
+      confirmRemoval('Remove synced copies from this device? They will no longer appear in your daily checklist here. Server records will not be deleted.',
+        () => state.queue.filter(r => r.status !== 'synced'));
+    }
+
+    function exportQueueJSON() {
+      const blob = new Blob([JSON.stringify(state.queue, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `fleettrip-backup-${getTodayISO()}.json`;
+      a.click();
+    }
+
+    function exportQueueCSV() {
+      const headers = ['id', 'type', 'tripDate', 'monthTab', 'driverEmail', 'busNumber', 'detail', 'odoOrAmount', 'timestamp', 'coords', 'status'];
+      const rows = state.queue.map(r => [
+        r.id,
+        r.type,
+        r.tripDate,
+        r.monthTab,
+        r.driverEmail,
+        r.busNumber,
+        r.checkpointTitle || r.tripType || r.category || '',
+        r.odo || r.amount || '',
+        r.timestamp,
+        `"${r.coords || ''}"`,
+        r.status,
+      ].join(','));
+      const csv = [headers.join(','), ...rows].join('\n');
+      const blob = new Blob([csv], { type: 'text/csv' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `fleettrip-backup-${getTodayISO()}.csv`;
+      a.click();
+    }
+
+    window.addEventListener('online', async () => {
+      if (!fleetClient) return;
+      try {
+        const { data } = await fleetClient.auth.getSession();
+        await activateDriver(data?.session);
+        if (driverActive) await syncAllQueue(true);
+      } catch { closeDriverApp('Could not recheck your driver assignment. Reopen FleetTrip to try again.'); }
+    });
+    window.addEventListener('offline', () => { if (driverActive) renderNetworkStatus(); });
+    window.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('extra-trip-time').value = getCurrentTimeHHMM();
+      if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(console.warn);
+      bootstrapDriverApp();
+    });
+  </script>
+</body>
+</html>

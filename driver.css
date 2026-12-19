@@ -1,0 +1,55 @@
+/* FleetTrip driver interface. The original utility sheet is retained for secondary screens. */
+:root { --navy:#102338; --ink:#14283c; --muted:#516477; --line:#dce5ed; --surface:#f4f7fa; --blue:#1759a2; --green:#08704e; }
+body { background:var(--surface); color:var(--ink); }
+#driver-app > header { background:var(--navy); box-shadow:0 2px 10px #10233820; }
+#driver-app main { padding-bottom:24px; }
+.driver-nav { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:5px; margin-top:12px; }
+.driver-nav .tab-btn { display:flex; align-items:center; justify-content:center; gap:4px; min-height:44px; padding:4px 2px; border-radius:9px; color:#e1ebf6; font-size:clamp(.73rem,3.4vw,.875rem); font-weight:750; line-height:1.15; }
+.driver-nav .tab-btn:hover { background:#263d55; }
+.driver-nav .tab-btn[aria-current] { color:var(--navy); background:white; }
+.driver-count { border-radius:999px; background:#ffdb87; color:#312300; min-width:1.2rem; padding:2px 3px; font-size:.69rem; }
+.driver-context { display:flex; align-items:center; justify-content:space-between; gap:10px; background:white; border:1px solid var(--line); border-radius:15px; padding:10px 13px; }
+.driver-identity { min-width:0; }
+#verified-driver { font-size:.81rem; font-weight:650; color:var(--muted); overflow-wrap:anywhere; margin-top:3px; }
+.bus-chip { display:inline-block; max-width:100%; overflow-wrap:anywhere; border-radius:7px; padding:3px 8px; background:#e8f2fc; color:#194777; font-size:.83rem; }
+.driver-date { display:grid; gap:2px; flex:0 0 auto; }
+.driver-date label { font-size:.75rem; font-weight:700; color:var(--muted); }
+.driver-date input { width:142px; min-height:44px; font-size:16px; border:1px solid var(--line); border-radius:8px; padding:4px 8px; background:var(--surface); }
+.daily-overview { background:#eaf4ff; border:1px solid #cddff0; border-radius:16px; padding:15px; }
+.overview-line { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+.eyebrow { color:#365c83; font-size:.68rem; font-weight:800; letter-spacing:.11em; }
+.daily-overview h2 { font-size:clamp(1.1rem,5vw,1.55rem); font-weight:800; line-height:1.2; }
+.progress-count { border-radius:999px; padding:4px 8px; white-space:nowrap; background:white; color:#194777; font-size:.73rem; font-weight:800; }
+.daily-overview progress { display:block; width:100%; height:8px; margin:11px 0 7px; appearance:none; border:0; border-radius:999px; background:#ccdfef; accent-color:var(--green); }
+.daily-overview progress::-webkit-progress-bar { background:#ccdfef; border-radius:999px; }
+.daily-overview progress::-webkit-progress-value { background:var(--green); border-radius:999px; }
+.daily-overview progress::-moz-progress-bar { background:var(--green); border-radius:999px; }
+#checkpoint-next,.step-hint { color:var(--muted); font-size:.875rem; }
+.checkpoint-card { border:1px solid var(--line); border-radius:15px; background:white; }
+.checkpoint-open { border-color:#95b9dd; box-shadow:0 2px 10px #1759a211; }
+.checkpoint-heading { display:grid; grid-template-columns: auto minmax(0,1fr) auto auto; align-items:center; gap:8px; width:100%; min-height:55px; padding:11px; text-align:left; border-radius:14px; }
+.checkpoint-heading:hover { background:#f7faff; }
+.step-number { display:grid; place-items:center; border-radius:999px; width:28px; height:28px; background:#e8f2fc; color:var(--blue); font-size:.8rem; font-weight:800; }
+.step-saved { background:#dbf5e9; color:var(--green); }
+.step-name { font-weight:800; font-size:.91rem; line-height:1.22; }
+.step-name small { display:block; font-weight:650; color:var(--muted); margin-top:3px; }
+.step-chevron { color:var(--muted); font-size:1.12rem; width:12px; text-align:center; }
+.checkpoint-editor { border-top:1px solid var(--line); padding:12px; }
+#driver-app main button, #activation-card button, #driver-app main label:has(input[type=file]) { min-height:44px; }
+#driver-app input:not([type=file]), #driver-app select, #driver-app textarea, #activation-card input { min-height:44px; font-size:16px; }
+#driver-app button:focus-visible, #driver-app input:focus-visible, #driver-app summary:focus-visible, #activation-card :focus-visible, #driver-app label:focus-within:has(input[type=file]) { outline:3px solid #2473cb; outline-offset:2px; }
+.driver-nav button:focus-visible { outline-color:#a6d3ff !important; }
+.visually-hidden { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+#activation-card { margin-top:max(1.5rem, env(safe-area-inset-top)); }
+#activation-card form button { width:100%; }
+.backup-tools { border-top:1px solid var(--line); padding-top:4px; }
+.backup-tools summary { cursor:pointer; padding:10px 0; font-size:.875rem; color:var(--muted); font-weight:700; }
+.storage-dialog { margin:auto; border:1px solid var(--line); border-radius:16px; max-width:min(420px,calc(100vw - 32px)); padding:18px; background:white; color:var(--ink); }
+.storage-dialog::backdrop { background:#10233899; }
+.storage-dialog h2 { font-size:1.12rem; font-weight:800; }
+.storage-dialog p { margin:8px 0 16px; color:var(--muted); }
+.storage-dialog form div { display:flex; justify-content:flex-end; gap:8px; }
+.storage-dialog button { min-height:44px; padding:6px 14px; border-radius:9px; font-weight:700; background:#eaf0f5; }
+.storage-dialog button.danger { background:#a32525; color:white; }
+@media (min-width:640px) { .driver-context,.daily-overview,.checkpoint-editor { padding:16px; } .checkpoint-heading { padding:14px 16px; gap:12px; } }
+@media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration:.01ms !important; transition-duration:.01ms !important; } }
